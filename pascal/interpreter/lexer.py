@@ -3,11 +3,12 @@ from .token import Token, TokenType
 
 
 class Lexer():
-    operators = {"+", "-", "*", "/", ":"}
+    operators = {"+", "-", "*", "/", ":", "%"}
     
     keywords = {
         "begin": TokenType.BEGIN,
-        "end": TokenType.END
+        "end": TokenType.END,
+        "print": TokenType.PRINT
     }
     
     separators = {

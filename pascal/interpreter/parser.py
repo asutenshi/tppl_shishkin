@@ -1,6 +1,6 @@
 from .token import Token, TokenType
 from .lexer import Lexer
-from .nodes import BinOp, Node, Number, UnaryOp, Var, Assign, Block, NoOp
+from .nodes import BinOp, Node, Number, UnaryOp, Var, Assign, Block, NoOp, Print
 from .errors import ParserError
 
 
@@ -64,7 +64,7 @@ class Parser():
         result = self.factor()
 
         while (self._current_token.type_ == TokenType.OPERATOR and
-            self._current_token.value in ("*", "/")):
+            self._current_token.value in ("*", "/", "%")):
                 token = self._current_token
                 self.check_token(TokenType.OPERATOR)
                 result = BinOp(result, token, self.factor())
@@ -101,6 +101,12 @@ class Parser():
         return Assign(var, expr)
 
 
+    def print(self) -> Node:
+        expr = self.expr()
+
+        return Print(expr)
+
+
     def statement(self) -> Node:
         token = self._current_token
 
@@ -109,6 +115,9 @@ class Parser():
 
         if token.type_ == TokenType.ID:
             return self.assignment()
+
+        if token.type_ == TokenType.PRINT:
+            return self.expr()
 
         return NoOp()
 

@@ -42,3 +42,8 @@ class Assign(Node):
 @dataclass(frozen=True)
 class NoOp(Node):
     pass
+
+
+@dataclass(frozen=True)
+class Print(Node):
+    expr: Node

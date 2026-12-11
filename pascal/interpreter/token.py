@@ -13,6 +13,7 @@ class TokenType(Enum):
     RPAREN = auto()
     DOT = auto()
     EOF = auto()
+    PRINT = auto()
 
 
 @dataclass(frozen=True) # python автоматически создаст init, repr и eq

@@ -1,4 +1,4 @@
-from .nodes import BinOp, Node, Number, UnaryOp, Var, Assign, Block, NoOp
+from .nodes import BinOp, Node, Number, Print, UnaryOp, Var, Assign, Block, NoOp
 from .parser import Parser
 from .errors import RuntimeError
 
@@ -48,6 +48,8 @@ class Interpreter(NodeVisitor):
                 return left + right
             case "-":
                 return left - right
+            case "%":
+                return left % right
             case "*":
                 return left * right
             case "/":
@@ -88,6 +90,10 @@ class Interpreter(NodeVisitor):
             self.visit(statement)
 
         return self._scopes.pop()
+
+
+    def visit_print(self, node: Print) -> None:
+        print("aboba")
 
 
     def visit_noop(self, node: NoOp) -> None:
