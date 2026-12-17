@@ -24,6 +24,10 @@ class TestCLI:
             ["main.py", "a.glow", "--device"],
             ["main.py", "--device", "/dev/pts/1"],
             ["main.py", "a.glow", "--device", "/dev/pts/1", "--device", "/dev/pts/2"],
+            ["main.py", "a.glow", "--device-leds"],
+            ["main.py", "a.glow", "--device-leds", "abc"],
+            ["main.py", "a.glow", "--device-leds", "0"],
+            ["main.py", "a.glow", "--device-leds", "8", "--device-leds", "16"],
         ]:
             monkeypatch.setattr(sys, "argv", argv)
             assert main() == 1
@@ -77,6 +81,16 @@ class TestCLI:
         monkeypatch.setattr(sys, "argv", ["main.py", "--device", "/dev/fake", str(prog)])
         assert main() == 0
         assert capsys.readouterr().out == "Sent 3 frames (total time: 50ms)\n"
+
+        prog10 = tmp_path / "dev10.glow"
+        prog10.write_text("leds 10; on 9;\n", encoding="utf-8")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["main.py", str(prog10), "--device", "/dev/fake", "--device-leds", "10"],
+        )
+        assert main() == 0
+        assert capsys.readouterr().out == "Sent 2 frames (total time: 0ms)\n"
 
     def test_main_script_subprocess(self, tmp_path):
         main_py = Path(__file__).resolve().parent.parent / "main.py"

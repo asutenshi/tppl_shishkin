@@ -8,10 +8,13 @@ from .interpreter import DEVICE_LED_COUNT, ExecutionBackend, build_frame
 
 class DeviceBackend(ExecutionBackend):
 
-    def __init__(self, port, timeout=1.0, ready_timeout=0.2):
+    def __init__(self, port, timeout=1.0, ready_timeout=0.2, led_count=DEVICE_LED_COUNT):
+        if led_count <= 0:
+            raise DeviceError("device LED count must be positive")
         self.port = port
         self.timeout = timeout
         self.ready_timeout = ready_timeout
+        self.led_count = led_count
         self._fd = None
         self.frames = []
 
@@ -90,12 +93,12 @@ class DeviceBackend(ExecutionBackend):
             raise DeviceError(f"unexpected device response '{response}'")
 
     def on_state(self, time_ms, leds, targets):
-        if len(leds) > DEVICE_LED_COUNT:
+        if len(leds) > self.led_count:
             raise DeviceError(
-                f"device supports at most {DEVICE_LED_COUNT} LEDs, got {len(leds)}"
+                f"device supports at most {self.led_count} LEDs, got {len(leds)}"
             )
 
-        frame = build_frame(leds)
+        frame = build_frame(leds, self.led_count)
         self._send_frame(frame)
         self.frames.append(frame)
 

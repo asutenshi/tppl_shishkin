@@ -53,6 +53,18 @@ class TestDeviceBackend:
         assert result.frames == sent
         assert sleeps == [0.25]
 
+    def test_custom_device_led_count(self, monkeypatch):
+        sent = mock_device(monkeypatch, reply=b"OK\n")
+
+        with DeviceBackend("/dev/fake", led_count=10) as backend:
+            result = Interpreter("leds 10; set 9 color #00FF00; on 9;", backend=backend).eval()
+
+        assert result.frames[-1] == "F" + "000000" * 9 + "00FF00"
+        assert len(sent[-1]) == 1 + 10 * 6
+
+        with pytest.raises(DeviceError, match="must be positive"):
+            DeviceBackend("/dev/fake", led_count=0)
+
     def test_guards_and_invalid_state(self, tmp_path):
         backend = DeviceBackend(str(tmp_path / "no_such_port"))
         backend.close()

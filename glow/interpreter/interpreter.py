@@ -10,10 +10,10 @@ from .semantic import NodeVisitor, SemanticAnalyzer
 DEVICE_LED_COUNT = 8
 
 
-def build_frame(leds):
+def build_frame(leds, device_led_count=DEVICE_LED_COUNT):
     parts = [
         leds[i].effective_hex() if i < len(leds) else "000000"
-        for i in range(DEVICE_LED_COUNT)
+        for i in range(device_led_count)
     ]
     return "F" + "".join(parts)
 
@@ -35,7 +35,8 @@ class ExecutionBackend:
 
 
 class SimulationBackend(ExecutionBackend):
-    def __init__(self):
+    def __init__(self, led_count=DEVICE_LED_COUNT):
+        self.led_count = led_count
         self.trace = []
         self.frames = []
 
@@ -46,7 +47,7 @@ class SimulationBackend(ExecutionBackend):
             self.trace.append(
                 f"{time_ms}ms: LED {idx} {state}, color {led.color}, brightness {led.brightness}%"
             )
-        self.frames.append(build_frame(leds))
+        self.frames.append(build_frame(leds, self.led_count))
 
 
 class Interpreter(NodeVisitor):

@@ -42,6 +42,7 @@ class TestInterpreter:
         assert result.frames[-1] == "F" + "005580" + "000000" * 7
         assert Led(True, "#010203", 1).effective_hex() == "010101"
         assert len(build_frame(result.leds)) == 49
+        assert build_frame(result.leds, 2) == "F005580000000"
 
     def test_all_commands_and_blinking(self):
         code = (
