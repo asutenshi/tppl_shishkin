@@ -1,0 +1,87 @@
+import os
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from interpreter.cli import HELP_MESSAGE, USAGE_MESSAGE, main
+
+
+class TestCLI:
+    def test_help_and_bad_args(self, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", ["main.py"])
+        assert main() == 1
+        assert HELP_MESSAGE in capsys.readouterr().err
+
+        monkeypatch.setattr(sys, "argv", ["main.py", "--help"])
+        assert main() == 0
+        assert HELP_MESSAGE in capsys.readouterr().out
+
+        for argv in [
+            ["main.py", "a.glow", "b.glow"],
+            ["main.py", "--bad", "a.glow"],
+            ["main.py", "a.glow", "--device"],
+            ["main.py", "--device", "/dev/pts/1"],
+            ["main.py", "a.glow", "--device", "/dev/pts/1", "--device", "/dev/pts/2"],
+        ]:
+            monkeypatch.setattr(sys, "argv", argv)
+            assert main() == 1
+            assert USAGE_MESSAGE in capsys.readouterr().err
+
+    def test_file_read_errors(self, monkeypatch, capsys, tmp_path):
+        monkeypatch.setattr(sys, "argv", ["main.py", str(tmp_path / "missing.glow")])
+        assert main() == 1
+        assert capsys.readouterr().err.strip() != ""
+
+        bad = tmp_path / "bad.glow"
+        bad.write_bytes(b"\xff\xfe\xfd")
+        monkeypatch.setattr(sys, "argv", ["main.py", str(bad)])
+        assert main() == 1
+        assert capsys.readouterr().err.strip() != ""
+
+    def test_simulation_success_and_errors(self, monkeypatch, capsys, tmp_path):
+        prog = tmp_path / "prog.glow"
+        prog.write_text("leds 1;\nset 0 color #FF0000;\non 0;\nwait 500ms;\noff 0;\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["main.py", str(prog)])
+        assert main() == 0
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        assert captured.out.endswith("500ms: LED 0 off, color #FF0000, brightness 100%\nTotal time: 500ms\n")
+
+        prog.write_text("leds 1;\nset 0 color #ZZZ;\n", encoding="utf-8")
+        assert main() == 1
+        assert f"{prog}:2:13: lexical:" in capsys.readouterr().err
+
+        prog.write_text("leds 3;\nset 5 brightness 150%;\n", encoding="utf-8")
+        assert main() == 1
+        err_lines = capsys.readouterr().err.strip().splitlines()
+        assert len(err_lines) == 2
+
+    def test_device_mode_success_and_error(self, monkeypatch, capsys, tmp_path):
+        prog = tmp_path / "dev.glow"
+        prog.write_text("leds 1; on 0; wait 50ms; off 0;\n", encoding="utf-8")
+
+        monkeypatch.setattr(sys, "argv", ["main.py", str(prog), "--device", str(tmp_path / "nope")])
+        assert main() == 1
+        assert capsys.readouterr().err.startswith("device: ")
+
+        rx = bytearray()
+        monkeypatch.setattr(os, "open", lambda path, flags: 42)
+        monkeypatch.setattr(os, "close", lambda fd: None)
+        monkeypatch.setattr(os, "write", lambda fd, data: (rx.extend(b"OK\n"), len(data))[1])
+        monkeypatch.setattr(select, "select", lambda r, w, x, t: (r, [], []) if rx else ([], [], []))
+        monkeypatch.setattr(os, "read", lambda fd, n: (chunk := bytes(rx[:n]), rx.__delitem__(slice(None, n)))[0])
+        monkeypatch.setattr(time, "sleep", lambda _: None)
+
+        monkeypatch.setattr(sys, "argv", ["main.py", "--device", "/dev/fake", str(prog)])
+        assert main() == 0
+        assert capsys.readouterr().out == "Sent 3 frames (total time: 50ms)\n"
+
+    def test_main_script_subprocess(self, tmp_path):
+        main_py = Path(__file__).resolve().parent.parent / "main.py"
+        prog = tmp_path / "ok.glow"
+        prog.write_text("leds 1; on 0;", encoding="utf-8")
+        res = subprocess.run([sys.executable, str(main_py), str(prog)], capture_output=True, text=True)
+        assert res.returncode == 0
+        assert "Total time: 0ms" in res.stdout
