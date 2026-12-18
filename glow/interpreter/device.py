@@ -8,7 +8,7 @@ from .interpreter import DEVICE_LED_COUNT, ExecutionBackend, build_frame
 
 class DeviceBackend(ExecutionBackend):
 
-    def __init__(self, port, timeout=1.0, ready_timeout=0.2, led_count=DEVICE_LED_COUNT):
+    def __init__(self, port, timeout=1.0, ready_timeout=1, led_count=DEVICE_LED_COUNT):
         if led_count <= 0:
             raise DeviceError("device LED count must be positive")
         self.port = port
