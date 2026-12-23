@@ -2,7 +2,9 @@ import os
 import select
 import subprocess
 import sys
+import termios
 import time
+import tty
 from pathlib import Path
 
 from interpreter.cli import HELP_MESSAGE, USAGE_MESSAGE, main
@@ -28,6 +30,14 @@ class TestCLI:
             ["main.py", "a.glow", "--device-leds", "abc"],
             ["main.py", "a.glow", "--device-leds", "0"],
             ["main.py", "a.glow", "--device-leds", "8", "--device-leds", "16"],
+            ["main.py", "a.glow", "--baud"],
+            ["main.py", "a.glow", "--baud", "abc"],
+            ["main.py", "a.glow", "--baud", "0"],
+            ["main.py", "a.glow", "--baud", "9600", "--baud", "115200"],
+            ["main.py", "a.glow", "--startup-wait"],
+            ["main.py", "a.glow", "--startup-wait", "abc"],
+            ["main.py", "a.glow", "--startup-wait", "-1"],
+            ["main.py", "a.glow", "--startup-wait", "1", "--startup-wait", "2"],
         ]:
             monkeypatch.setattr(sys, "argv", argv)
             assert main() == 1
@@ -71,10 +81,22 @@ class TestCLI:
         assert capsys.readouterr().err.startswith("device: ")
 
         rx = bytearray()
+        now = [0.0]
+
+        def fake_select(r, w, x, timeout):
+            if rx:
+                return (r, [], [])
+            now[0] += timeout
+            return ([], [], [])
+
         monkeypatch.setattr(os, "open", lambda path, flags: 42)
         monkeypatch.setattr(os, "close", lambda fd: None)
+        monkeypatch.setattr(tty, "setraw", lambda fd, when=termios.TCSAFLUSH: None)
+        monkeypatch.setattr(termios, "tcgetattr", lambda fd: [0, 0, 0, 0, 0, 0, []])
+        monkeypatch.setattr(termios, "tcsetattr", lambda fd, when, attrs: None)
+        monkeypatch.setattr(time, "monotonic", lambda: now[0])
         monkeypatch.setattr(os, "write", lambda fd, data: (rx.extend(b"OK\n"), len(data))[1])
-        monkeypatch.setattr(select, "select", lambda r, w, x, t: (r, [], []) if rx else ([], [], []))
+        monkeypatch.setattr(select, "select", fake_select)
         monkeypatch.setattr(os, "read", lambda fd, n: (chunk := bytes(rx[:n]), rx.__delitem__(slice(None, n)))[0])
         monkeypatch.setattr(time, "sleep", lambda _: None)
 
@@ -87,7 +109,18 @@ class TestCLI:
         monkeypatch.setattr(
             sys,
             "argv",
-            ["main.py", str(prog10), "--device", "/dev/fake", "--device-leds", "10"],
+            [
+                "main.py",
+                str(prog10),
+                "--device",
+                "/dev/fake",
+                "--device-leds",
+                "10",
+                "--baud",
+                "9600",
+                "--startup-wait",
+                "0.5",
+            ],
         )
         assert main() == 0
         assert capsys.readouterr().out == "Sent 2 frames (total time: 0ms)\n"

@@ -1,22 +1,86 @@
 import os
 import select
+import termios
 import time
+import tty
 
 from .errors import DeviceError
 from .interpreter import DEVICE_LED_COUNT, ExecutionBackend, build_frame
 
 
+DEFAULT_BAUDRATE = 115200
+DEFAULT_STARTUP_WAIT = 2.0
+DEFAULT_TIMEOUT = 2.0
+
+BAUD_MAP = {
+    9600: termios.B9600,
+    19200: termios.B19200,
+    38400: termios.B38400,
+    57600: termios.B57600,
+    115200: termios.B115200,
+}
+
+
 class DeviceBackend(ExecutionBackend):
 
-    def __init__(self, port, timeout=1.0, ready_timeout=1, led_count=DEVICE_LED_COUNT):
+    def __init__(
+        self,
+        port,
+        baudrate=DEFAULT_BAUDRATE,
+        timeout=DEFAULT_TIMEOUT,
+        startup_wait=DEFAULT_STARTUP_WAIT,
+        led_count=DEVICE_LED_COUNT,
+    ):
         if led_count <= 0:
             raise DeviceError("device LED count must be positive")
+        if baudrate not in BAUD_MAP:
+            raise DeviceError(f"unsupported baudrate: {baudrate}")
+        if startup_wait < 0:
+            raise DeviceError("startup wait must be non-negative")
         self.port = port
+        self.baudrate = baudrate
         self.timeout = timeout
-        self.ready_timeout = ready_timeout
+        self.startup_wait = startup_wait
         self.led_count = led_count
         self._fd = None
         self.frames = []
+
+    def _configure_port(self):
+        # переводим порт в raw-режим и задаем параметры 8N1 и скорость
+        tty.setraw(self._fd, termios.TCSANOW)
+        attrs = termios.tcgetattr(self._fd)
+        attrs[2] |= termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[2] &= ~(termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
+        baud = BAUD_MAP[self.baudrate]
+        attrs[4] = baud
+        attrs[5] = baud
+        termios.tcsetattr(self._fd, termios.TCSANOW, attrs)
+
+    def _drain_startup(self):
+        # ждем перезагрузку платы после открытия порта и вычитываем стартовый вывод
+        deadline = time.monotonic() + self.startup_wait
+        got_any = False
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if not got_any and remaining <= 0:
+                break
+
+            wait = 0.2 if got_any else min(0.2, remaining)
+            readable, _, _ = select.select([self._fd], [], [], wait)
+            if not readable:
+                if got_any:
+                    break
+                continue
+
+            try:
+                chunk = os.read(self._fd, 1024)
+            except OSError as e:
+                raise DeviceError(f"device read error: {e}") from e
+
+            if not chunk:
+                break
+            got_any = True
 
     def open(self):
         if self._fd is not None:
@@ -24,10 +88,12 @@ class DeviceBackend(ExecutionBackend):
 
         try:
             self._fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY)
-        except OSError as e:
+            self._configure_port()
+        except (OSError, termios.error) as e:
+            self.close()
             raise DeviceError(f"cannot open device '{self.port}': {e}") from e
 
-        self._read_line(self.ready_timeout)
+        self._drain_startup()
 
     def close(self):
         if self._fd is not None:

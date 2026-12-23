@@ -44,6 +44,21 @@ Total time: 500ms
 
 ### Режим устройства
 
+#### Реальная плата Arduino
+
+```bash
+cd glow
+python main.py program.glow --device /dev/ttyACM0 --baud 115200 --startup-wait 2
+```
+
+Параметры режима устройства:
+- `--device <port>` — путь к serial-порту (`/dev/ttyACM0`, `/dev/ttyUSB0` и т.п.);
+- `--baud <rate>` — скорость порта: `9600`, `19200`, `38400`, `57600`, `115200` (по умолчанию `115200`);
+- `--startup-wait <seconds>` — ожидание после открытия порта, чтобы плата успела перезагрузиться после DTR-reset (по умолчанию `2.0`);
+- `--device-leds <count>` — количество светодиодов в кадре устройства (по умолчанию `8`).
+
+#### Эмулятор устройства
+
 Для запуска эмулятора (`materials/simulator.py`) и тестового клиента (`materials/client.py`) потребуется установить `pyserial` (самому интерпретатору `main.py` она не нужна):
 
 ```bash
@@ -75,12 +90,6 @@ python materials/simulator.py /dev/pts/12
 ```bash
 cd glow
 python main.py program.glow --device /dev/pts/13
-```
-
-Если устройство рассчитано не на 8 светодиодов, размер кадра можно задать флагом `--device-leds <число>` (по умолчанию `8`):
-
-```bash
-python main.py program.glow --device /dev/pts/13 --device-leds 16
 ```
 
 В этом режиме кадры отправляются на устройство по мере исполнения программы, а `wait` выполняет реальную паузу.
