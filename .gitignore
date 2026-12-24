@@ -12,3 +12,7 @@ node_modules/
 /report/demo/pylsp.log
 /report/demo/mini/notes.txt
 /report/demo/mini/server.log
+
+temp_pressure.csv
+accel.csv
+
