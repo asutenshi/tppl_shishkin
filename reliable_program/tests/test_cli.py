@@ -4,7 +4,7 @@ import sys
 
 from collector import cli
 from collector.config import DEFAULT_CONNECTIONS_PER_SERVER, DEFAULT_DURATION, HOST_ENV_VAR
-from collector.storage import ServerStats
+from collector.storage import CleanStats, ServerStats
 
 
 class TestCLI:
@@ -17,13 +17,21 @@ class TestCLI:
 
         parser = cli.build_parser()
         defaults = parser.parse_args([])
-        assert (defaults.host, defaults.duration, defaults.connections) == (
+        assert (defaults.host, defaults.duration, defaults.connections, defaults.clean_outliers) == (
             None,
             DEFAULT_DURATION,
             DEFAULT_CONNECTIONS_PER_SERVER,
+            False,
         )
-        parsed = parser.parse_args(["--duration=120", "--connections", "2", "--host", "127.0.0.1"])
-        assert (parsed.host, parsed.duration, parsed.connections) == ("127.0.0.1", 120.0, 2)
+        parsed = parser.parse_args(
+            ["--duration=120", "--connections", "2", "--host", "127.0.0.1", "--clean-outliers"]
+        )
+        assert (parsed.host, parsed.duration, parsed.connections, parsed.clean_outliers) == (
+            "127.0.0.1",
+            120.0,
+            2,
+            True,
+        )
 
         for argv in (
             [],
@@ -64,6 +72,19 @@ class TestCLI:
         assert cli.main(["--duration", "5"]) == 0
         assert captured["host"] == "192.0.2.10"
         capsys.readouterr()
+
+        cleaned_paths = []
+
+        def fake_clean(path):
+            cleaned_paths.append(path)
+            return CleanStats(total=10, removed=2, kept=8)
+
+        monkeypatch.setattr(cli, "clean_csv_outliers", fake_clean)
+        assert cli.main(["--host", "10.0.0.1", "--clean-outliers"]) == 0
+        assert cleaned_paths == ["temp_pressure.csv", "accel.csv"]
+        out = capsys.readouterr().out
+        assert "cleaned temp_pressure.csv: removed=2, kept=8\n" in out
+        assert "cleaned accel.csv: removed=2, kept=8\n" in out
 
         monkeypatch.setattr(cli, "collect", lambda **kw: (_ for _ in ()).throw(OSError("disk full")))
         assert cli.main(["--host", "127.0.0.1"]) == 1

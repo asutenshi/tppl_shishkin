@@ -11,11 +11,6 @@ from .config import (
 from .protocol import ProtocolError, handshake, parse_packet, recv_exact
 
 
-# Если подряд пришло столько битых пакетов, вероятно сбились границы TCP-потока —
-# лучше переподключиться, чтобы заново синхронизироваться.
-MAX_CONSECUTIVE_INVALID = 3
-
-
 class ConnectionWorker:
 
     def __init__(
@@ -84,17 +79,18 @@ class ConnectionWorker:
         handshake(sock)
 
         got_valid = False
-        bad_streak = 0
 
         while not self._should_stop():
             timeout = self._effective_timeout(self.io_timeout)
 
             if timeout <= 0:
                 break
-            sock.settimeout(timeout)
-            sock.sendall(GET_COMMAND)
-
-            raw = recv_exact(sock, self.spec.packet_size)
+            try:
+                sock.settimeout(timeout)
+                sock.sendall(GET_COMMAND)
+                raw = recv_exact(sock, self.spec.packet_size)
+            except OSError:
+                break
             if len(raw) == 0:
                 break
 
@@ -106,17 +102,13 @@ class ConnectionWorker:
 
             if record is None:
                 self.storage.record_invalid()
-                bad_streak += 1
-
-                if bad_streak >= MAX_CONSECUTIVE_INVALID:
-                    break
-
-                continue
+                # После первого битого пакета соединение на сервере уходит в серию
+                # искажённых ответов (либо сбиты границы потока) — сразу переподключаемся.
+                break
 
             self.storage.record_valid(record)
 
             got_valid = True
-            bad_streak = 0
 
         return got_valid
 

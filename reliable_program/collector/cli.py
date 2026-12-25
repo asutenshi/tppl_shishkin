@@ -6,10 +6,12 @@ import sys
 from .config import (
     DEFAULT_CONNECTIONS_PER_SERVER,
     DEFAULT_DURATION,
+    DEFAULT_SERVERS,
     HOST_ENV_VAR,
     MAX_CONNECTIONS_PER_SERVER,
 )
 from .runner import collect, format_summary
+from .storage import clean_csv_outliers
 
 
 def _non_negative_float(value):
@@ -71,6 +73,11 @@ def build_parser():
             f"(default: {DEFAULT_CONNECTIONS_PER_SERVER})"
         ),
     )
+    parser.add_argument(
+        "--clean-outliers",
+        action="store_true",
+        help="remove non-finite values and IQR outliers from output CSV files after collection",
+    )
     return parser
 
 
@@ -92,9 +99,15 @@ def main(argv=None):
             duration=args.duration,
             connections_per_server=args.connections,
         )
+        cleaned = {}
+        if args.clean_outliers:
+            for spec in DEFAULT_SERVERS:
+                cleaned[spec.csv_filename] = clean_csv_outliers(spec.csv_filename)
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
     print(format_summary(stats))
+    for filename, cstats in cleaned.items():
+        print(f"cleaned {filename}: removed={cstats.removed}, kept={cstats.kept}")
     return 0

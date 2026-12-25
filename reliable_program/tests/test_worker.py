@@ -91,7 +91,7 @@ class FakeSensorServer:
 
 
 class TestConnectionWorker:
-    def test_fragmented_dedup_single_bad_and_clean_eof(self, tmp_path):
+    def test_fragmented_dedup_invalid_reconnect_and_clean_eof(self, tmp_path):
         stop = threading.Event()
         spec_holder = []
 
@@ -107,12 +107,16 @@ class TestConnectionWorker:
                     make_packet(spec, 1001, 20.5, 1000),
                     make_packet(spec, 1001, 20.5, 1000),  # дубликат
                     make_packet(spec, 1002, 21.0, 1001, corrupt_checksum=True),
-                    make_packet(spec, 1003, 22.0, 1002),
                 ]
                 for pkt in packets:
                     assert server_recv_exact(conn, len(GET_COMMAND)) == GET_COMMAND
                     for i in range(0, len(pkt), 4):
                         conn.sendall(pkt[i : i + 4])
+                return
+
+            if conn_id == 2:
+                assert server_recv_exact(conn, len(GET_COMMAND)) == GET_COMMAND
+                conn.sendall(make_packet(spec, 1003, 22.0, 1002))
                 # Штатное закрытие соединения (0 байт в ответ на get)
                 server_recv_exact(conn, len(GET_COMMAND))
                 return
@@ -135,7 +139,7 @@ class TestConnectionWorker:
                 ).run()
                 stats = storage.snapshot_stats()
                 assert (stats.received, stats.valid, stats.saved) == (5, 4, 3)
-                assert srv.connection_count == 2
+                assert srv.connection_count == 3
 
     def test_recovery_from_handshake_timeout_desync_and_truncation(self, tmp_path):
         stop = threading.Event()
@@ -154,7 +158,7 @@ class TestConnectionWorker:
                 time.sleep(0.3)  # таймаут
                 return
             if conn_id == 3:
-                # 3 битых пакета подряд -> переподключение (рассинхрон)
+                # Битый пакет -> немедленное переподключение, не копим серию битых пакетов
                 for i in range(5):
                     if server_recv_exact(conn, len(GET_COMMAND)) != GET_COMMAND:
                         return
@@ -185,8 +189,56 @@ class TestConnectionWorker:
                     backoff_max=0.03,
                 ).run()
                 stats = storage.snapshot_stats()
-                assert (stats.received, stats.valid, stats.saved) == (5, 1, 1)
+                assert (stats.received, stats.valid, stats.saved) == (3, 1, 1)
                 assert srv.connection_count == 5
+
+    def test_timeout_after_valid_packet_resets_backoff_without_sleep(self, tmp_path):
+        stop = threading.Event()
+        spec_holder = []
+
+        def handler(conn, conn_id):
+            if server_recv_exact(conn, len(AUTH_KEY)) != AUTH_KEY:
+                return
+            if conn_id in (1, 3):
+                conn.sendall(b"denied!")  # сбой handshake -> backoff
+                return
+            conn.sendall(AUTH_RESPONSE)
+            spec = spec_holder[0]
+            if conn_id == 2:
+                assert server_recv_exact(conn, len(GET_COMMAND)) == GET_COMMAND
+                conn.sendall(make_packet(spec, 1001, 20.5, 1000))
+                assert server_recv_exact(conn, len(GET_COMMAND)) == GET_COMMAND
+                time.sleep(0.3)  # таймаут уже после валидного пакета
+                return
+
+            assert server_recv_exact(conn, len(GET_COMMAND)) == GET_COMMAND
+            conn.sendall(make_packet(spec, 1002, 21.0, 1001))
+            stop.set()
+
+        with FakeSensorServer(handler) as srv:
+            spec = make_spec(srv.port)
+            spec_holder.append(spec)
+            with ServerStorage(spec, output_dir=tmp_path) as storage:
+                worker = ConnectionWorker(
+                    host="127.0.0.1",
+                    spec=spec,
+                    storage=storage,
+                    deadline=time.monotonic() + 3.0,
+                    stop_event=stop,
+                    io_timeout=0.08,
+                    backoff_initial=0.05,
+                    backoff_max=0.2,
+                )
+                sleep_delays = []
+                worker._sleep_backoff = sleep_delays.append
+                worker.run()
+
+                stats = storage.snapshot_stats()
+                assert (stats.received, stats.valid, stats.saved) == (2, 2, 2)
+                assert srv.connection_count == 4
+                # conn 1 -> sleep 0.05; conn 2 (валидный пакет + таймаут) -> без сна и сброс backoff;
+                # conn 3 -> снова sleep 0.05 (не 0.10 и не 0.20)
+                assert sleep_delays == [0.05, 0.05]
 
     def test_unreachable_and_defensive_branches(self, tmp_path, monkeypatch):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
