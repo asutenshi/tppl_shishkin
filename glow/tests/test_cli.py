@@ -80,7 +80,7 @@ class TestCLI:
         assert main() == 1
         assert capsys.readouterr().err.startswith("device: ")
 
-        rx = bytearray()
+        rx = bytearray(b"READY\n")
         now = [0.0]
 
         def fake_select(r, w, x, timeout):
@@ -106,6 +106,7 @@ class TestCLI:
 
         prog10 = tmp_path / "dev10.glow"
         prog10.write_text("leds 10; on 9;\n", encoding="utf-8")
+        rx.extend(b"READY\n")
         monkeypatch.setattr(
             sys,
             "argv",

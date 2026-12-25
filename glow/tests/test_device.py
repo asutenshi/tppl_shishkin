@@ -15,10 +15,10 @@ from interpreter.led import Led
 def mock_device(monkeypatch, reply=b"OK\n", initial=b""):
     sent = []
     rx = bytearray(initial)
-    state = {"now": 0.0, "attrs": [0, 0, 0, 0, 0, 0, []], "raw": False}
+    state = {"now": 0.0, "attrs": [0, 0, 0, 0, 0, 0, []], "raw": False, "closed": []}
 
     monkeypatch.setattr(os, "open", lambda path, flags: 42)
-    monkeypatch.setattr(os, "close", lambda fd: None)
+    monkeypatch.setattr(os, "close", state["closed"].append)
     monkeypatch.setattr(time, "monotonic", lambda: state["now"])
 
     def fake_setraw(fd, when=termios.TCSAFLUSH):
@@ -68,6 +68,7 @@ class TestDeviceBackend:
             result = Interpreter(code, backend=backend).eval()
 
         assert state["raw"] is True
+        assert state["attrs"][0] & termios.IGNBRK
         assert state["attrs"][4] == termios.B115200
         assert state["attrs"][5] == termios.B115200
         assert state["attrs"][2] & (termios.CS8 | termios.CREAD | termios.CLOCAL)
@@ -77,8 +78,33 @@ class TestDeviceBackend:
         assert result.frames == sent
         assert sleeps == [0.25]
 
+    def test_wait_ready_ignores_boot_noise_and_glitches(self, monkeypatch):
+        sent, _ = mock_device(
+            monkeypatch,
+            reply=b"OK\n",
+            initial=b"booting...\r\nNOT READY\n\x00\xffREADY\r\n",
+        )
+
+        with DeviceBackend("/dev/fake", startup_wait=1.0) as backend:
+            result = Interpreter("leds 1;", backend=backend).eval()
+
+        assert len(sent) == 1
+        assert result.frames == sent
+
+    @pytest.mark.parametrize("initial", [b"", b"booting...\n", b"NOT READY\n"])
+    def test_wait_ready_timeout_closes_fd(self, monkeypatch, initial):
+        sent, state = mock_device(monkeypatch, reply=b"OK\n", initial=initial)
+
+        backend = DeviceBackend("/dev/fake", startup_wait=0.5)
+        with pytest.raises(DeviceError, match="timeout waiting for READY"):
+            backend.open()
+
+        assert sent == []
+        assert state["closed"] == [42]
+        assert backend._fd is None
+
     def test_custom_device_led_count_and_validation(self, monkeypatch):
-        sent, _ = mock_device(monkeypatch, reply=b"OK\n")
+        sent, _ = mock_device(monkeypatch, reply=b"OK\n", initial=b"READY\n")
 
         with DeviceBackend("/dev/fake", led_count=10, startup_wait=0.5) as backend:
             result = Interpreter("leds 10; set 9 color #00FF00; on 9;", backend=backend).eval()
@@ -127,10 +153,10 @@ class TestDeviceBackend:
         ],
     )
     def test_bad_responses_and_timeout(self, monkeypatch, reply, expected_msg):
-        mock_device(monkeypatch, reply=reply)
+        mock_device(monkeypatch, reply=reply, initial=b"READY\n")
 
         with pytest.raises(DeviceError, match=expected_msg):
-            with DeviceBackend("/dev/fake", timeout=0.05, startup_wait=0.0) as backend:
+            with DeviceBackend("/dev/fake", timeout=0.05, startup_wait=0.5) as backend:
                 Interpreter("leds 1;", backend=backend).eval()
 
     def test_io_edge_cases(self, monkeypatch):
@@ -142,7 +168,8 @@ class TestDeviceBackend:
         monkeypatch.setattr(select, "select", lambda r, w, x, t: (r, [], []))
         monkeypatch.setattr(os, "read", lambda fd, n: b"")
         assert backend._read_line(1.0) is None
-        backend._drain_startup()
+        with pytest.raises(DeviceError, match="timeout waiting for READY"):
+            backend._wait_ready()
 
         def fail(*args):
             raise OSError("io fail")
@@ -151,7 +178,7 @@ class TestDeviceBackend:
         with pytest.raises(DeviceError, match="device read error"):
             backend._read_line(1.0)
         with pytest.raises(DeviceError, match="device read error"):
-            backend._drain_startup()
+            backend._wait_ready()
 
         monkeypatch.setattr(os, "write", fail)
         with pytest.raises(DeviceError, match="device write error"):
