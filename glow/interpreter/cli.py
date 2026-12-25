@@ -18,7 +18,7 @@ with virtual timestamps and total time.
 With --device <port>, sends LED frames to the serial device in real time:
   --device-leds <count>    frame LED count (default: {DEVICE_LED_COUNT})
   --baud <rate>            serial baudrate (default: {DEFAULT_BAUDRATE})
-  --startup-wait <seconds> wait after port open for board reset (default: {DEFAULT_STARTUP_WAIT})
+  --startup-wait <seconds> timeout waiting for device READY after port open (default: {DEFAULT_STARTUP_WAIT})
 
 On an error prints
   <file>:<line>:<col>: <category>: <message>

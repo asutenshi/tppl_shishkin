@@ -9,7 +9,7 @@ from .interpreter import DEVICE_LED_COUNT, ExecutionBackend, build_frame
 
 
 DEFAULT_BAUDRATE = 115200
-DEFAULT_STARTUP_WAIT = 2.0
+DEFAULT_STARTUP_WAIT = 5.0
 DEFAULT_TIMEOUT = 2.0
 
 BAUD_MAP = {
@@ -49,6 +49,7 @@ class DeviceBackend(ExecutionBackend):
         # переводим порт в raw-режим и задаем параметры 8N1 и скорость
         tty.setraw(self._fd, termios.TCSANOW)
         attrs = termios.tcgetattr(self._fd)
+        attrs[0] |= termios.IGNBRK
         attrs[2] |= termios.CS8 | termios.CREAD | termios.CLOCAL
         attrs[2] &= ~(termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
         baud = BAUD_MAP[self.baudrate]
@@ -56,31 +57,16 @@ class DeviceBackend(ExecutionBackend):
         attrs[5] = baud
         termios.tcsetattr(self._fd, termios.TCSANOW, attrs)
 
-    def _drain_startup(self):
-        # ждем перезагрузку платы после открытия порта и вычитываем стартовый вывод
+    def _wait_ready(self):
+        # ждем стартовое сообщение READY от устройства (игнорируем стартовый вывод до него)
         deadline = time.monotonic() + self.startup_wait
-        got_any = False
 
         while True:
-            remaining = deadline - time.monotonic()
-            if not got_any and remaining <= 0:
-                break
-
-            wait = 0.2 if got_any else min(0.2, remaining)
-            readable, _, _ = select.select([self._fd], [], [], wait)
-            if not readable:
-                if got_any:
-                    break
-                continue
-
-            try:
-                chunk = os.read(self._fd, 1024)
-            except OSError as e:
-                raise DeviceError(f"device read error: {e}") from e
-
-            if not chunk:
-                break
-            got_any = True
+            line = self._read_line(deadline - time.monotonic())
+            if line is None:
+                raise DeviceError("device timeout waiting for READY")
+            if line.lstrip("\x00\ufffd").strip() == "READY":
+                return
 
     def open(self):
         if self._fd is not None:
@@ -93,7 +79,11 @@ class DeviceBackend(ExecutionBackend):
             self.close()
             raise DeviceError(f"cannot open device '{self.port}': {e}") from e
 
-        self._drain_startup()
+        try:
+            self._wait_ready()
+        except DeviceError:
+            self.close()
+            raise
 
     def close(self):
         if self._fd is not None:
